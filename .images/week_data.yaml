@@ -1,0 +1,93 @@
+type: markdown
+title: 📊 Неделя
+content: >
+  {% set e = 'sensor.dnevnik_ru_ivan_p_otsenki_za_nedeliu' %}
+
+  {% set marks = state_attr(e, 'marks') or [] %}
+
+  {% set prev =
+  state_attr('sensor.dnevnik_ru_ivan_p_otsenki_za_proshluiu_nedeliu', 'marks')
+  or [] %}
+
+  {% set months = {1:'января', 2:'февраля', 3:'марта', 4:'апреля', 5:'мая',
+  6:'июня', 7:'июля', 8:'августа', 9:'сентября', 10:'октября', 11:'ноября',
+  12:'декабря'} %}
+
+  {% macro dt(mark) %}{{ mark.set_at_local[:2] | int }} {{
+  months[mark.set_at_local[3:5] | int] }}{% endmacro %}
+
+  {% macro m(v) %}{% if v|int == 5 %}🟢{% elif v|int == 4 %}🔵{% elif v|int == 3
+  %}🟠{% elif v|int > 0 %}🔴{% else %}⚪️{% endif %}{% endmacro %}
+
+  {% macro line(mark, with_date) %}{{ m(mark.value) }} {{ mark.subject }} — **{{
+  mark.value }}**{% if with_date %} · {{ dt(mark) }}{% endif %}{% if mark.theme
+  %} — {{ mark.theme }}{% endif %}{% endmacro %}
+
+
+  **Текущая неделя**
+
+
+  {% if marks | length == 1 %}
+
+  {{ line(marks[0], false) }}
+
+  {% elif marks %}
+
+  {% for mark in marks -%}
+
+  {{ line(mark, true) }}
+
+  {% endfor %}
+
+
+  {% set shown = [] %}
+
+  {% for subject, group in marks | groupby('subject') %}
+
+  {% set nums = group | selectattr('value', 'match', '^[0-9]+$') |
+  map(attribute='value') | map('int') | list %}
+
+  {% if nums | length > 1 %}{{ m(nums[0]) }} {{ subject }} — средний **{{ nums |
+  average | round(2) }}** ({{ nums | length }} оценки)
+
+  {% endif %}
+
+  {% endfor %}
+
+  {% else %}
+
+  Оценок пока нет.
+
+  {% endif %}
+
+
+  **Прошлая неделя**
+
+
+  {% if prev %}
+
+  {% for subject, group in prev | groupby('subject') %}
+
+  {% set vals = group | map(attribute='value') | list %}
+
+  {% set nums = group | selectattr('value', 'match', '^[0-9]+$') |
+  map(attribute='value') | map('int') | list %}
+
+  {{ m(vals[0]) }} {{ subject }} — {% if vals | length == 1 %}**{{ vals[0]
+  }}**{% else %}{{ vals | join(', ') }} · средний **{{ nums | average | round(2)
+  }}**{% endif %}
+
+  {% endfor %}
+
+  {% else %}
+
+  Оценок нет.
+
+  {% endif %}
+card_mod:
+  style: |
+    ha-card {
+      border-radius: 16px;
+      padding: 8px 16px;
+      background: linear-gradient(160deg, rgba(28,34,46,0.95), rgba(34,30,42,0.95));
+    }

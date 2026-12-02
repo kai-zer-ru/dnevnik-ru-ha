@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+.venv*/
+env/
+.env
+.env.local
+.env/
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# IDE
+.idea/
+.vscode/
+.cursor/
+AGENTS.md
+CLAUDE.md
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Тесты и отчёты
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+# Локальный act / релиз
+.artifacts/
+.release-notes.md
+dnevnik_ru.zip
+
+
+# BMad Method
+/_bmad/
+/bmad_docs/
+/.agents/

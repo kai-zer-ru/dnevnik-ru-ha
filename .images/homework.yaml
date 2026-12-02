@@ -1,0 +1,72 @@
+type: markdown
+title: 📝 Домашка
+content: >
+  {% set by_day = state_attr('sensor.dnevnik_ru_ivan_p_domashka_na_nedeliu',
+  'by_day') or {} %}
+
+  {% set months = {1:'января', 2:'февраля', 3:'марта', 4:'апреля', 5:'мая',
+  6:'июня', 7:'июля', 8:'августа', 9:'сентября', 10:'октября', 11:'ноября',
+  12:'декабря'} %}
+
+  {% set today = now().strftime('%Y-%m-%d') %}
+
+  {% set tomorrow = (now() + timedelta(days=1)).strftime('%Y-%m-%d') %}
+
+
+  **Сегодня, {{ today[8:10] | int }} {{ months[today[5:7] | int] }}**
+
+
+  {% set t = by_day.get(today, []) %}
+
+  {% if not t %}
+
+  ДЗ на сегодня нет ✨
+
+  {% else %}
+
+  {% for hw in t -%}
+
+  **{{ hw.subject }}**
+
+  {{ hw.text if hw.text else '— текст в дневнике —' }}
+
+  {% if hw.has_files %}📎 {{ hw.files | map(attribute='name') | join(', ') }}{%
+  endif %}
+
+
+  {% endfor %}
+
+  {% endif %}
+
+
+  **Завтра, {{ tomorrow[8:10] | int }} {{ months[tomorrow[5:7] | int] }}**
+
+
+  {% set tm = by_day.get(tomorrow, []) %}
+
+  {% if not tm %}
+
+  ДЗ на завтра нет ✨
+
+  {% else %}
+
+  {% for hw in tm -%}
+
+  **{{ hw.subject }}**
+
+  {{ hw.text if hw.text else '— текст в дневнике —' }}
+
+  {% if hw.has_files %}📎 {{ hw.files | map(attribute='name') | join(', ') }}{%
+  endif %}
+
+
+  {% endfor %}
+
+  {% endif %}
+card_mod:
+  style: |
+    ha-card {
+      border-radius: 16px;
+      padding: 8px 16px;
+      background: linear-gradient(160deg, rgba(30,40,36,0.95), rgba(28,34,46,0.95));
+    }

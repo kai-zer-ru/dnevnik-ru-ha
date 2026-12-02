@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Dnevnik.ru",
+        "description": "The token must be issued **only from the child's account** (Student role). A parent or teacher token will not work.\n\n**How to get the token:**\n1. Sign in at [login.dnevnik.ru/login]({login_url}) as the child.\n2. Open the [authorization link]({oauth_url}) and click Allow.\n3. The address bar will contain `access_token=...` — copy the whole value.\n\nYou can paste the entire link; the token will be extracted automatically.",
+        "data": {
+          "access_token": "Token or a link that contains it"
+        }
+      },
+      "school": {
+        "title": "Choose an organization",
+        "description": "Choose the school to collect data from. Organizations without class data (camps, clubs) can be skipped.",
+        "data": {
+          "school_id": "Organization"
+        }
+      },
+      "polling": {
+        "title": "Polling interval",
+        "description": "Polling more often than every 5 minutes is not allowed — the API may start rejecting requests. Quiet hours skip polling at night (00:00–06:00).",
+        "data": {
+          "update_interval_min": "Polling interval",
+          "quiet_hours": "Skip polling at night (00:00–06:00)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update token",
+        "description": "The current token is no longer valid. Get a new one from the child's account and paste it here.",
+        "data": {
+          "access_token": "New access token"
+        }
+      },
+      "person": {
+        "title": "Choose a child",
+        "description": "This account has several children — choose whose diary to connect.",
+        "data": {
+          "person_index": "Child"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Token is invalid — get a new one and try again",
+      "cannot_connect": "Could not reach the Dnevnik.ru API",
+      "not_student": "This is not a student token: use a token from the child's account",
+      "no_persons": "No person was found on this account. The token must come from the child's account (Student role)"
+    },
+    "abort": {
+      "already_configured": "This account is already added",
+      "no_schools": "The organization list is empty — check the token",
+      "cannot_connect": "Could not reach the Dnevnik.ru API",
+      "reauth_successful": "Token updated"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Polling settings",
+        "data": {
+          "update_interval_min": "Polling interval",
+          "quiet_hours": "Skip polling at night (00:00–06:00)"
+        }
+      }
+    }
+  }
+}

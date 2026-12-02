@@ -1,0 +1,41 @@
+type: markdown
+title: 🏆 Итоговые оценки
+content: >
+  {% set e = 'sensor.dnevnik_ru_ivan_p_itogovye_otsenki' %}
+
+  {% set fm = state_attr(e, 'by_period') or {} %}
+
+  {% set cur = state_attr(e, 'current_period') %}
+
+  {% set grp = state_attr(e, 'edu_group') %}
+
+
+  {% if grp %}**{{ grp }}**{% if cur %} · текущая: {{ cur }}{% endif %}{% endif
+  %}
+
+
+  {% for period, subjects in fm.items() %}
+
+  {% if period != 'Год' or fm | length > 1 %}
+
+  **{{ period }}**{% if period == cur %} ⬅️ идёт сейчас{% endif %}
+
+
+  {% for s, v in subjects.items() %}
+
+  - {{ s }} — **{{ v }}**
+
+  {% endfor %}
+
+  {% endif %}
+
+  {% endfor %}
+
+  {% if not fm %}Данных пока нет — четверть ещё не закрыта.{% endif %}
+card_mod:
+  style: |
+    ha-card {
+      border-radius: 16px;
+      padding: 8px 16px;
+      background: linear-gradient(160deg, rgba(40,34,30,0.95), rgba(30,32,44,0.95));
+    }

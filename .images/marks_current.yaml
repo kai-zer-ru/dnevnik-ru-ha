@@ -1,0 +1,40 @@
+type: markdown
+title: 📚 Оценки
+content: >
+  {% set today = state_attr('sensor.dnevnik_ru_ivan_p_otsenki_za_segodnia',
+  'marks') or [] %}
+
+  {% set yest = state_attr('sensor.dnevnik_ru_ivan_p_otsenki_za_vchera',
+  'marks') or [] %}
+
+  {% macro m(v) %}{% if v|int == 5 %}🟢{% elif v|int == 4 %}🔵{% elif v|int == 3
+  %}🟠{% elif v|int > 0 %}🔴{% else %}⚪️{% endif %}{% endmacro %}
+
+
+  **Сегодня**{% if not today %} — оценок нет{% endif %}
+
+
+  {% for mark in today -%}
+
+  {{ m(mark.value) }} {{ mark.subject }} — **{{ mark.value }}**{% if mark.theme
+  %} — {{ mark.theme }}{% endif %}
+
+  {% endfor %}
+
+
+  **Вчера**{% if not yest %} — оценок нет{% endif %}
+
+
+  {% for mark in yest -%}
+
+  {{ m(mark.value) }} {{ mark.subject }} — **{{ mark.value }}**{% if mark.theme
+  %} — {{ mark.theme }}{% endif %}
+
+  {% endfor %}
+card_mod:
+  style: |
+    ha-card {
+      border-radius: 16px;
+      padding: 8px 16px;
+      background: linear-gradient(160deg, rgba(38,44,58,0.95), rgba(30,36,50,0.95));
+    }
