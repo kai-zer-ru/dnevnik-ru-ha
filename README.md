@@ -81,7 +81,7 @@
 
 ## Что понадобится заранее
 
-- Установленный Home Assistant 2026.8 или новее.
+- Установленный Home Assistant 2026.8 или новее. На **2026.11 и новее** интеграция ставится из встроенного Marketplace, на более ранних — через HACS. Оба способа — в [Установке](#установка).
 - Аккаунт Дневник.ру с доступом к дневнику ребёнка.
 - Персональный токен API Дневник.ру — как получить, в [Первичной настройке](#первичная-настройка).
 - Для уведомлений в Max — интеграция
@@ -90,11 +90,23 @@
 
 ## Установка
 
-### Через HACS
+### Через Marketplace (Home Assistant 2026.11 и новее)
 
-1. HACS → Интеграции → вверху списка меню (⋯) → «Пользовательские репозитории».
-2. Укажите URL этого репозитория, категория — «Интеграция».
-3. Установите интеграцию и перезапустите Home Assistant.
+С версии **2026.11** магазин встроен в Home Assistant. Отдельно ставить HACS не нужно.
+
+[![Открыть репозиторий в Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=kai-zer-ru&repository=dnevnik-ru-ha&category=integration)
+
+Кнопка открывает этот репозиторий в вашем Home Assistant. Пока интеграции нет в общем каталоге, Marketplace предложит добавить её как пользовательский репозиторий — для этого он попросит подключить GitHub.
+
+Если кнопка не сработала: **Настройки** → **Marketplace** → справа вверху **Добавить по ссылке** → `https://github.com/kai-zer-ru/dnevnik-ru-ha`. Установите **Dnevnik.ru** и перезапустите Home Assistant, если система об этом попросит.
+
+### Через HACS (Home Assistant с 2026.8 до 2026.11)
+
+[![Открыть репозиторий в HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=kai-zer-ru&repository=dnevnik-ru-ha&category=integration)
+
+На Home Assistant **2026.11 и новее** эта кнопка открывает тот же репозиторий уже в Marketplace.
+
+Если кнопка не сработала: **HACS** → **Интеграции** → вверху списка меню (**⋯**) → **Пользовательские репозитории** → URL `https://github.com/kai-zer-ru/dnevnik-ru-ha`, категория **Интеграция**. Установите интеграцию и перезапустите Home Assistant.
 
 ### Вручную
 
