@@ -35,6 +35,7 @@
 - [Ограничения](#ограничения)
 - [Полезные ссылки](#полезные-ссылки)
 - [Поддержать проект](#поддержать-проект)
+- [Источники](#источники)
 
 Подробные сценарии вынесены отдельно:
 
@@ -271,3 +272,12 @@ data:
 
 Проект некоммерческий и развивается в свободное время. Если интеграция вам полезна,
 можно поддержать автора: [Мой сайт](https://kai-zer.ru/support).
+
+## Источники
+
+Информация об API Дневник.ру взята из этих источников:
+
+- [pydnevnikruapi-extended](https://github.com/yasg1988/pydnevnikruapi-extended)
+- [token-auto-dnevnik.ru](https://github.com/SiroXYZ/token-auto-dnevnik.ru)
+- [DnevnikRuAPI](https://github.com/kesha1225/DnevnikRuAPI)
+- [API Дневник.ру v2.0](https://api.dnevnik.ru/v2.0/)
