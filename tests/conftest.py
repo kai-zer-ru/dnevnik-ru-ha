@@ -35,15 +35,23 @@ def _no_frame_report(monkeypatch):
     monkeypatch.setattr(frame, "report_usage", lambda *a, **kw: None)
 
 
+class _FakeConfig:
+    """Кусок hass.config: пояс для оценок и path для Store с HA 2026.11."""
+
+    def __init__(self, time_zone: str) -> None:
+        self.time_zone = time_zone
+        self.config_dir = "/tmp/hass-dnevnik-test"
+
+    def path(self, *parts: str) -> str:
+        """Путь внутри каталога конфигурации, как Config.path."""
+        return str(Path(self.config_dir, *parts))
+
+
 class FakeHass:
     """Минимум hass, которого касается координатор."""
 
     def __init__(self, time_zone: str = "Asia/Irkutsk") -> None:
-        self.config = type(
-            "Cfg",
-            (),
-            {"time_zone": time_zone, "config_dir": "/tmp/hass-dnevnik-test"},
-        )()
+        self.config = _FakeConfig(time_zone)
         self.data = {}  # служебное хранилище DataUpdateCoordinator
 
         class _Bus:

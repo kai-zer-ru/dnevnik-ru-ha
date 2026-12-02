@@ -2,10 +2,10 @@
   "domain": "dnevnik_ru",
   "name": "Dnevnik.ru",
   "codeowners": ["@kai-zer-ru"],
+  "config_flow": true,
   "documentation": "https://github.com/kai-zer-ru/dnevnik-ru-ha",
+  "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/kai-zer-ru/dnevnik-ru-ha/issues",
   "requirements": [],
-  "config_flow": true,
-  "iot_class": "cloud_polling",
   "version": "1.0.0"
 }
