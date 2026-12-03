@@ -280,4 +280,4 @@ data:
 - [pydnevnikruapi-extended](https://github.com/yasg1988/pydnevnikruapi-extended)
 - [token-auto-dnevnik.ru](https://github.com/SiroXYZ/token-auto-dnevnik.ru)
 - [DnevnikRuAPI](https://github.com/kesha1225/DnevnikRuAPI)
-- [API Дневник.ру v2.0](https://api.dnevnik.ru/v2.0/)
+- [API Дневник.ру v2.0](https://api.dnevnik.ru/partners/swagger/ui/index)
