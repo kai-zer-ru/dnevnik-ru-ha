@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".images/logo.png" alt="Дневник.ру" width="180">
+  <img src=".images/logo.png" alt="Дневник.ру" width="640">
 </p>
 
 # Dnevnik.ru для Home Assistant
