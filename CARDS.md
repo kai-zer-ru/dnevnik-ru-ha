@@ -1,6 +1,6 @@
 # Карточки Lovelace
 
-Четыре markdown-карточки: оценки за сегодня и вчера, неделя, домашка, итоги четвертей.
+Пять markdown-карточек: оценки за сегодня и вчера, неделя, домашка, расписание, итоги четвертей.
 Скриншоты сняты с живого дневника. YAML рядом — тот, которым эти карточки собраны.
 
 Вернуться к обзору: [README.md](README.md). Уведомления о новых оценках: [AUTOMATIONS.md](AUTOMATIONS.md).
@@ -250,6 +250,81 @@ card_mod:
       border-radius: 16px;
       padding: 8px 16px;
       background: linear-gradient(160deg, rgba(30,40,36,0.95), rgba(28,34,46,0.95));
+    }
+```
+
+## Расписание
+
+<img src=".images/schedule.png" alt="Карточка расписания на сегодня и завтра" width="420">
+
+Сенсор «Расписание на неделю». В `by_day` дата урока (`ГГГГ-ММ-ДД`) и список:
+номер и предмет. Сначала уроки на сегодня. Если на календарное завтра уроки есть —
+блок «Завтра». Если завтра пусто, например в пятницу, берётся `next_school_day`
+и подписывается днём недели.
+
+```yaml
+type: markdown
+title: 📅 Расписание
+content: >
+  {% set by_day = state_attr('sensor.dnevnik_ru_ivan_p_raspisanie_na_nedeliu',
+  'by_day') or {} %}
+
+  {% set next_day =
+  state_attr('sensor.dnevnik_ru_ivan_p_raspisanie_na_nedeliu',
+  'next_school_day') %}
+
+  {% set today = now().strftime('%Y-%m-%d') %}
+
+  {% set tmrw = (now() + timedelta(days=1)).strftime('%Y-%m-%d') %}
+
+  {% set wds =
+  ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье']
+  %}
+
+
+  **Сегодня**
+
+
+  {% for l in by_day.get(today, []) | sort(attribute='number') %}
+
+  - **{{ l.number }}.** {{ l.subject }}
+
+  {% endfor %}
+
+
+  {% if by_day.get(tmrw) %}
+
+  **Завтра**
+
+
+  {% for l in by_day.get(tmrw) | sort(attribute='number') %}
+
+  - **{{ l.number }}.** {{ l.subject }}
+
+  {% endfor %}
+
+  {% elif next_day and next_day > today %}
+
+  **{{ wds[as_datetime(next_day).weekday()] }}**
+
+
+  {% for l in by_day.get(next_day, []) | sort(attribute='number') %}
+
+  - **{{ l.number }}.** {{ l.subject }}
+
+  {% endfor %}
+
+  {% else %}
+
+  _Уроков нет или расписание ещё не загрузилось_
+
+  {% endif %}
+card_mod:
+  style: |
+    ha-card {
+      border-radius: 16px;
+      padding: 8px 16px;
+      background: linear-gradient(160deg, rgba(26,36,48,0.95), rgba(30,34,46,0.95));
     }
 ```
 
