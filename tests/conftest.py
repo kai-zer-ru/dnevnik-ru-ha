@@ -79,16 +79,22 @@ class FakeSnapshotStore:
 
 
 class FakeSeenStore:
-    def __init__(self, initial: set[str] | None = None) -> None:
-        self.data = initial if initial is not None else set()
-        self.saved: list[set[str]] = []
+    """Подмена хранилища виденных. initial — сырой словарь с диска или None."""
 
-    async def async_load(self) -> set[str]:
-        return set(self.data)
+    def __init__(self, initial: dict[str, Any] | None = None) -> None:
+        self.data = initial
+        self.saved: list[dict[str, Any]] = []
 
-    async def async_save(self, ids: set[str]) -> None:
-        self.data = set(ids)
-        self.saved.append(set(ids))
+    async def async_load(self) -> dict[str, Any]:
+        from custom_components.dnevnik_ru.store import parse_seen
+
+        return parse_seen(self.data)
+
+    async def async_save(self, state: dict[str, Any]) -> None:
+        from custom_components.dnevnik_ru.store import dump_seen
+
+        self.data = dump_seen(state)
+        self.saved.append(self.data)
 
 
 class FakeClient:

@@ -86,12 +86,17 @@ class TestHomework:
 
     def test_works_grouped_by_due_date(self, coord, now_local):
         hw = self._hw([
-            {"text": "Стр. 42, №5", "lesson": 101},
-            {"text": "Стр. 43, №7", "lesson": 101, "endDate": "2026-12-05"},
+            {"id": 501, "text": "Стр. 42, №5", "lesson": 101},
+            {"id": 502, "text": "Стр. 43, №7", "lesson": 101, "endDate": "2026-12-05"},
         ])
         snap = build(coord, now_local, hw=hw)
-        assert snap["homework_week"]["2026-12-03"][0]["subject"] == "Математика"
-        assert "2026-12-05" in snap["homework_week"]
+        task = snap["homework_week"]["2026-12-03"][0]
+        assert task["subject"] == "Математика"
+        assert task["id"] == "501"
+        assert task["lesson_date"] == "2026-12-03"
+        later = snap["homework_week"]["2026-12-05"][0]
+        assert later["id"] == "502"
+        assert later["lesson_date"] == "2026-12-03"
 
     def test_stub_texts_filtered(self, coord, now_local):
         hw = self._hw([

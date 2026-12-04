@@ -275,6 +275,43 @@ def _parse_utc(value: str | None, tz: ZoneInfo) -> datetime | None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(tz)
 
+
+def _stored_mark_value(mark: dict[str, Any]) -> str:
+    """Значение оценки в том виде, в каком его сравниваем между циклами."""
+    value = mark.get("value")
+    return "" if value is None else str(value)
+
+
+def _homework_by_id(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Задания недели по id работы. Одно и то же задание не берём дважды."""
+    week = snapshot.get("homework_week") or {}
+    by_id: dict[str, dict[str, Any]] = {}
+    if not isinstance(week, dict):
+        return by_id
+    for day in sorted(week):
+        day_tasks = week[day]
+        if not isinstance(day_tasks, list):
+            continue
+        for task in day_tasks:
+            if not isinstance(task, dict):
+                continue
+            raw_id = task.get("id")
+            if raw_id is None or str(raw_id) == "":
+                continue
+            by_id[str(raw_id)] = task
+    return by_id
+
+
+def _homework_event(task: dict[str, Any]) -> dict[str, Any]:
+    """Поля события о новом домашнем задании."""
+    return {
+        "id": str(task.get("id")),
+        "subject": task.get("subject"),
+        "text": task.get("text"),
+        "lesson_date": task.get("lesson_date"),
+    }
+
+
 def _avg(values: list[Any]) -> float | None:
     clean = [float(v) for v in values if isinstance(v, (int, float))]
     if not clean:
@@ -462,10 +499,12 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._store = DnevnikSnapshotStore(hass, entry_id)
         self._cache_loaded = False
 
-        # Обнаружение новых оценок: лениво загружаемый набор «виденных» ID
+        # Виденные оценки (id → значение) и id домашних заданий. Грузим один раз.
         self._seen_store = DnevnikSeenStore(hass, entry_id)
-        self._seen_ids: set[str] | None = None
+        self._seen: dict[str, Any] | None = None
         self.latest_new_marks: list[dict[str, Any]] = []
+        self.latest_changed_marks: list[dict[str, Any]] = []
+        self.latest_new_homework: list[dict[str, Any]] = []
 
         # Кэш учебной группы и периодов: класс меняется раз в год, четверти — раз в четверть
         self._edu_group_id: int | None = None
@@ -729,54 +768,156 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         await self._store.async_save(snapshot)
 
-        # Обнаружение новых оценок — уже после сохранения кэша,
-        # чтобы в кэше не остался устаревший список «новых».
-        new_marks = await self._detect_new_marks(snapshot)
-        snapshot["new_marks"] = new_marks
-        self.latest_new_marks = new_marks
+        # Объявления — уже после сохранения кэша, чтобы в кэше не остался
+        # устаревший список «новых» и «изменённых».
+        await self._announce_updates(snapshot, stale)
         return snapshot
 
-    async def _detect_new_marks(self, snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-        """Сравнивает оценки снимка с набором «виденных», объявляет новые."""
-        all_marks = (
-            list(snapshot["marks_week"].get("marks", []))
-            + list(snapshot["marks_prev_week"].get("marks", []))
-        )
-        ids = {str(m["id"]) for m in all_marks if m.get("id") is not None}
+    async def _announce_updates(
+        self, snapshot: dict[str, Any], stale: list[str],
+    ) -> None:
+        """Сравнивает снимок с виденными и шлёт события.
+
+        Устаревший раздел не смотрим: в нём прошлая копия, по ней нельзя
+        решать, что оценка или задание новые. Первый удачный опрос раздела
+        только запоминает текущее и молчит.
+        """
+        if self._seen is None:
+            self._seen = await self._seen_store.async_load()
+        state = self._seen
+        dirty = False
+
+        marks_stale = "marks_week" in stale or "marks_prev_week" in stale
+        if marks_stale:
+            new_marks: list[dict[str, Any]] = []
+            changed: list[dict[str, Any]] = []
+        else:
+            new_marks, changed, marks_dirty = self._collect_mark_updates(snapshot, state)
+            dirty = dirty or marks_dirty
+
+        homework_stale = "homework_week" in stale
+        if homework_stale:
+            new_homework: list[dict[str, Any]] = []
+        else:
+            new_homework, homework_dirty = self._collect_homework_updates(snapshot, state)
+            dirty = dirty or homework_dirty
+
         _LOGGER.debug(
-            "Обнаружение: оценок в окне=%d, виденных=%d",
-            len(all_marks), len(self._seen_ids or set()),
+            "Обнаружение: новых оценок=%d, изменённых=%d, новых ДЗ=%d, "
+            "marks_ready=%s, homework_ready=%s",
+            len(new_marks), len(changed), len(new_homework),
+            state["marks_ready"], state["homework_ready"],
         )
 
-        if self._seen_ids is None:
-            self._seen_ids = await self._seen_store.async_load()
-            first_run = not self._seen_ids
-        else:
-            first_run = False
+        if dirty:
+            await self._seen_store.async_save(state)
 
-        if first_run:
-            # первый запуск: текущие оценки помечаем виденными молча
-            new: list[dict[str, Any]] = []
-        else:
-            new = [m for m in all_marks if str(m.get("id")) not in self._seen_ids]
-        _LOGGER.debug("Обнаружение: новых оценок=%d, first_run=%s", len(new), first_run)
+        snapshot["new_marks"] = new_marks
+        snapshot["changed_marks"] = changed
+        snapshot["new_homework"] = new_homework
+        self.latest_new_marks = new_marks
+        self.latest_changed_marks = changed
+        self.latest_new_homework = new_homework
 
-        self._seen_ids |= ids
-        if new or first_run:
-            await self._seen_store.async_save(self._seen_ids)
-
-        if new:
-            new.sort(key=lambda m: m.get("set_at_iso") or "")
+        child = self.person_name
+        if new_marks:
             self.hass.bus.async_fire(
                 "dnevnik_ru_new_marks",
-                {"child": self.person_name, "marks": new},
+                {"child": child, "marks": new_marks},
             )
             _LOGGER.info(
                 "Dnevnik.ru: новые оценки (%d): %s",
-                len(new),
-                ", ".join(f"{m['subject']}: {m['value']}" for m in new),
+                len(new_marks),
+                ", ".join(f"{m['subject']}: {m['value']}" for m in new_marks),
             )
-        return new
+        if changed:
+            self.hass.bus.async_fire(
+                "dnevnik_ru_changed_marks",
+                {"child": child, "marks": changed},
+            )
+            _LOGGER.info(
+                "Dnevnik.ru: изменённые оценки (%d): %s",
+                len(changed),
+                ", ".join(
+                    f"{m['subject']}: {m['previous_value']} → {m['value']}" for m in changed
+                ),
+            )
+        if new_homework:
+            self.hass.bus.async_fire(
+                "dnevnik_ru_new_homework",
+                {"child": child, "homeworks": new_homework},
+            )
+            _LOGGER.info(
+                "Dnevnik.ru: новое домашнее задание (%d): %s",
+                len(new_homework),
+                ", ".join(item["subject"] for item in new_homework),
+            )
+
+    def _collect_mark_updates(
+        self, snapshot: dict[str, Any], state: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+        """Новые id и сменившееся значение. Первый опрос только заполняет пары."""
+        by_id: dict[str, dict[str, Any]] = {}
+        for mark in (
+            list(snapshot["marks_week"].get("marks", []))
+            + list(snapshot["marks_prev_week"].get("marks", []))
+        ):
+            if mark.get("id") is None:
+                continue
+            by_id[str(mark["id"])] = mark
+
+        known: dict[str, str | None] = state["marks"]
+        new: list[dict[str, Any]] = []
+        changed: list[dict[str, Any]] = []
+        dirty = False
+
+        if not state["marks_ready"]:
+            state["marks_ready"] = True
+            dirty = True
+        else:
+            for mid, mark in by_id.items():
+                value = _stored_mark_value(mark)
+                if mid not in known:
+                    new.append(mark)
+                    continue
+                previous = known[mid]
+                if previous is not None and previous != value:
+                    changed.append({**mark, "previous_value": previous})
+            new.sort(key=lambda mark: mark.get("set_at_iso") or "")
+            changed.sort(key=lambda mark: mark.get("set_at_iso") or "")
+
+        for mid, mark in by_id.items():
+            value = _stored_mark_value(mark)
+            if known.get(mid) != value:
+                known[mid] = value
+                dirty = True
+        if new or changed:
+            dirty = True
+        return new, changed, dirty
+
+    def _collect_homework_updates(
+        self, snapshot: dict[str, Any], state: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Новые id работ. Первый опрос запоминает текущие задания и молчит."""
+        by_id = _homework_by_id(snapshot)
+        known: set[str] = state["homework"]
+        new: list[dict[str, Any]] = []
+        dirty = False
+
+        if not state["homework_ready"]:
+            state["homework_ready"] = True
+            dirty = True
+        else:
+            for work_id, task in by_id.items():
+                if work_id not in known:
+                    new.append(_homework_event(task))
+            new.sort(key=lambda item: (item.get("lesson_date") or "", item.get("subject") or ""))
+
+        before = len(known)
+        known.update(by_id)
+        if len(known) != before or new:
+            dirty = True
+        return new, dirty
 
     def _build_snapshot(
         self,
@@ -864,9 +1005,15 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     files.append({"name": f"вложение {f}", "file_id": f})
                 
 
+            raw_id = work.get("id")
+            lesson_date = None
+            if lesson:
+                lesson_date = (lesson.get("date") or "")[:10] or None
             task = {
+                "id": None if raw_id is None else str(raw_id),
                 "subject": subjects_by_id.get(lesson.get("subjectId"), "?") if lesson else "?",
                 "text": text,
+                "lesson_date": lesson_date,
                 "theme": lesson.get("title") if lesson else None,
                 "files": files,
                 "has_files": bool(files),

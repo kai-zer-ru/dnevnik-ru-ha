@@ -12,6 +12,7 @@ from custom_components.dnevnik_ru.coordinator import DnevnikApiError, DnevnikAut
 from tests.conftest import (
     FakeClient,
     FakeHass,
+    FakeSeenStore,
     freeze_now,
     make_coordinator,
     no_sleep,
@@ -250,6 +251,25 @@ class TestQuietHours:
         assert data["degraded"] is False
 
 
+def homework_answer(works: list[dict]) -> dict:
+    return {
+        "subjects": [{"id": 7, "name": "Математика"}],
+        "teachers": [],
+        "lessons": [
+            {"id": 101, "date": "2026-12-03T08:00:00", "number": 1,
+             "subjectId": 7, "title": "Умножение"},
+        ],
+        "works": works,
+    }
+
+
+def work(work_id: str, text: str, end_date: str | None = None) -> dict:
+    item = {"id": work_id, "text": text, "lesson": 101}
+    if end_date is not None:
+        item["endDate"] = end_date
+    return item
+
+
 class TestNewMarksDetection:
     async def test_first_run_silent(self, monkeypatch, now_local):
         hass = FakeHass()
@@ -257,9 +277,13 @@ class TestNewMarksDetection:
         freeze_now(monkeypatch, now_local)
         data = await coord._async_update_data()
         assert data["new_marks"] == []
+        assert data["changed_marks"] == []
+        assert data["new_homework"] == []
         assert hass.bus.events == []  # first run объявляет молча
-        # но идентификаторы сохранены
-        assert coord._seen_store.saved  # first_run сохраняет
+        saved = coord._seen_store.saved[-1]
+        assert saved["marks_ready"] is True
+        assert saved["homework_ready"] is True
+        assert saved["marks"]["m1"] == "5"
 
     async def test_new_mark_fires_event(self, monkeypatch, now_local):
         hass = FakeHass()
@@ -279,6 +303,7 @@ class TestNewMarksDetection:
         freeze_now(monkeypatch, later)
         data = await coord._async_update_data()
         assert [m["id"] for m in data["new_marks"]] == ["m2"]
+        assert data["changed_marks"] == []
         assert len(hass.bus.events) == 1
         event_type, payload = hass.bus.events[0]
         assert event_type == "dnevnik_ru_new_marks"
@@ -292,3 +317,177 @@ class TestNewMarksDetection:
         freeze_now(monkeypatch, now_local + timedelta(minutes=15))
         data = await coord._async_update_data()
         assert data["new_marks"] == []  # те же оценки повторно не объявляются
+        assert data["changed_marks"] == []
+
+    async def test_changed_value_is_separate_event(self, monkeypatch, now_local):
+        hass = FakeHass()
+        coord = make_coordinator(hass, full_client())
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+
+        answers = dict(GOOD_ANSWERS)
+        answers["marks_range"] = [range_mark("m1", "2026-12-02T04:00:00", value="4")]
+        coord.client = FakeClient(answers)
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+
+        assert data["new_marks"] == []
+        assert len(hass.bus.events) == 1
+        event_type, payload = hass.bus.events[0]
+        assert event_type == "dnevnik_ru_changed_marks"
+        mark = payload["marks"][0]
+        assert mark["id"] == "m1"
+        assert mark["value"] == "4"
+        assert mark["previous_value"] == "5"
+        assert payload["child"] == "Тестов Тест"
+        assert coord._seen_store.data["marks"]["m1"] == "4"
+
+    async def test_same_value_stays_quiet(self, monkeypatch, now_local):
+        hass = FakeHass()
+        coord = make_coordinator(hass, full_client())
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert data["changed_marks"] == []
+        assert hass.bus.events == []
+
+    async def test_legacy_seen_does_not_fire_changes(self, monkeypatch, now_local):
+        hass = FakeHass()
+        coord = make_coordinator(hass, full_client())
+        coord._seen_store = FakeSeenStore({"seen": ["m1"]})
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        assert data["new_marks"] == []
+        assert data["changed_marks"] == []
+        assert hass.bus.events == []
+        assert coord._seen_store.data["marks"]["m1"] == "5"
+
+        answers = dict(GOOD_ANSWERS)
+        answers["marks_range"] = [range_mark("m1", "2026-12-02T04:00:00", value="3")]
+        coord.client = FakeClient(answers)
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert data["new_marks"] == []
+        assert data["changed_marks"][0]["previous_value"] == "5"
+        assert hass.bus.events[-1][0] == "dnevnik_ru_changed_marks"
+
+    async def test_new_and_changed_in_one_cycle(self, monkeypatch, now_local):
+        hass = FakeHass()
+        coord = make_coordinator(hass, full_client())
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+
+        answers = dict(GOOD_ANSWERS)
+        answers["marks_range"] = [
+            range_mark("m1", "2026-12-02T04:00:00", value="2"),
+            range_mark("m2", "2026-12-02T05:00:00", value="5"),
+        ]
+        coord.client = FakeClient(answers)
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert [m["id"] for m in data["new_marks"]] == ["m2"]
+        assert [m["id"] for m in data["changed_marks"]] == ["m1"]
+        assert [event[0] for event in hass.bus.events] == [
+            "dnevnik_ru_new_marks",
+            "dnevnik_ru_changed_marks",
+        ]
+
+    async def test_empty_first_poll_still_arms_after_restart(self, monkeypatch, now_local):
+        hass = FakeHass()
+        answers = dict(GOOD_ANSWERS)
+        answers["marks_range"] = []
+        coord = make_coordinator(hass, FakeClient(answers))
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+        assert hass.bus.events == []
+        stored = coord._seen_store.data
+
+        hass2 = FakeHass()
+        coord2 = make_coordinator(hass2, full_client())
+        coord2._seen_store = FakeSeenStore(stored)
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord2._async_update_data()
+        assert [m["id"] for m in data["new_marks"]] == ["m1"]
+        assert hass2.bus.events[0][0] == "dnevnik_ru_new_marks"
+
+
+class TestNewHomeworkDetection:
+    async def test_first_run_silent_then_new_work(self, monkeypatch, now_local):
+        hass = FakeHass()
+        answers = dict(GOOD_ANSWERS)
+        answers["homeworks"] = homework_answer([work("w1", "параграф 5")])
+        coord = make_coordinator(hass, FakeClient(answers))
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        assert data["new_homework"] == []
+        assert hass.bus.events == []
+        assert "w1" in coord._seen_store.data["homework"]
+
+        answers = dict(GOOD_ANSWERS)
+        answers["homeworks"] = homework_answer([
+            work("w1", "параграф 5"),
+            work("w2", "упр. 12", end_date="2026-12-04"),
+        ])
+        coord.client = FakeClient(answers)
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert data["new_homework"] == [{
+            "id": "w2",
+            "subject": "Математика",
+            "text": "упр. 12",
+            "lesson_date": "2026-12-03",
+        }]
+        assert len(hass.bus.events) == 1
+        event_type, payload = hass.bus.events[0]
+        assert event_type == "dnevnik_ru_new_homework"
+        assert payload["child"] == "Тестов Тест"
+        assert payload["homeworks"] == data["new_homework"]
+
+    async def test_same_work_stays_quiet(self, monkeypatch, now_local):
+        hass = FakeHass()
+        answers = dict(GOOD_ANSWERS)
+        answers["homeworks"] = homework_answer([work("w1", "параграф 5")])
+        coord = make_coordinator(hass, FakeClient(answers))
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert data["new_homework"] == []
+        assert hass.bus.events == []
+
+    async def test_work_without_id_is_ignored(self, monkeypatch, now_local):
+        hass = FakeHass()
+        answers = dict(GOOD_ANSWERS)
+        answers["homeworks"] = homework_answer([{"text": "без id", "lesson": 101}])
+        coord = make_coordinator(hass, FakeClient(answers))
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+        answers["homeworks"] = homework_answer([
+            {"text": "без id", "lesson": 101},
+            work("w9", "с id"),
+        ])
+        coord.client = FakeClient(dict(answers))
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert [item["id"] for item in data["new_homework"]] == ["w9"]
+
+    async def test_failed_homework_does_not_arm(self, monkeypatch, now_local):
+        no_sleep(monkeypatch)
+        hass = FakeHass()
+        answers = dict(GOOD_ANSWERS)
+        answers["homeworks"] = DnevnikApiError("500")
+        coord = make_coordinator(hass, FakeClient(answers))
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+        assert coord._seen_store.data["homework_ready"] is False
+        assert hass.bus.events == []
+
+        answers = dict(GOOD_ANSWERS)
+        answers["homeworks"] = homework_answer([work("w1", "параграф 5")])
+        coord.client = FakeClient(answers)
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert data["new_homework"] == []
+        assert hass.bus.events == []
+        assert coord._seen_store.data["homework_ready"] is True
