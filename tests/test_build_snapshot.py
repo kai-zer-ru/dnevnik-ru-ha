@@ -12,10 +12,10 @@ TZ = ZoneInfo("Asia/Irkutsk")
 
 
 def build(coord, now_local, *, marks_range=None, marks_today=None, marks_yesterday=None,
-          hw=None, periods=None, finals=None, edu_group="3А"):
+          hw=None, periods=None, finals=None, edu_group="3А", sched=None):
     return coord._build_snapshot(
         now_local, marks_range or [], marks_today or [], marks_yesterday or [],
-        hw or {}, periods or [], finals, edu_group, TZ,
+        hw or {}, periods or [], finals, edu_group, TZ, sched,
     )
 
 
@@ -129,14 +129,14 @@ class TestHomework:
         snap = build(coord, friday, hw=hw)
         assert [t["text"] for t in snap["homework_next"]] == ["на понедельник"]
 
-    def test_past_days_excluded_from_week(self, coord, now_local):
+    def test_homework_lessons_do_not_fill_schedule(self, coord, now_local):
         hw = self._hw([], lessons=[
             {"id": 100, "date": "2026-11-24T08:00:00", "number": 1, "subjectId": 7},
             {"id": 101, "date": "2026-12-03T08:00:00", "number": 1, "subjectId": 7},
         ])
         snap = build(coord, now_local, hw=hw)
-        assert "2026-11-24" not in snap["schedule_week"]
-        assert "2026-12-03" in snap["schedule_week"]
+        assert snap["schedule_week"] == {}
+        assert "2026-12-03" in snap["lessons_by_day"]
 
     def test_lessons_sorted_by_number(self, coord, now_local):
         hw = self._hw([], lessons=[
@@ -184,3 +184,59 @@ class TestFinalMarks:
         }
         snap = build(coord, now_local, finals=finals)
         assert snap["final_marks"]["by_period"]["Четверть 6"]["?"] == "3"
+
+
+class TestSchedule:
+    def _day(self):
+        return {
+            "days": [
+                {
+                    "date": "2026-11-24T00:00:00",
+                    "subjects": [{"id": 7, "name": "Математика"}],
+                    "lessons": [
+                        {"number": 1, "title": "Старая тема", "subjectId": 7,
+                         "teachers": [], "hours": "08:00 - 08:40"},
+                    ],
+                },
+                {
+                    "date": "2026-12-03T00:00:00",
+                    "subjects": [
+                        {"id": 7, "name": "Математика"},
+                        {"id": 8, "name": "Русский язык"},
+                    ],
+                    "teachers": [
+                        {"person": {"id": 3, "shortName": "Алла Ч"}, "role": ""},
+                    ],
+                    "lessons": [
+                        {"number": 2, "title": "Площадь прямоугольника", "subjectId": 7,
+                         "teachers": [3], "hours": "14:00 - 14:40"},
+                        {"number": 1, "title": "Дарим добро!", "subjectId": 8,
+                         "teachers": [3], "hours": "13:05 - 13:45"},
+                        {"number": 3, "title": "Без времени", "subjectId": 99, "teachers": []},
+                    ],
+                },
+            ]
+        }
+
+    def test_full_day_with_time_and_subject_by_id(self, coord, now_local):
+        snap = build(coord, now_local, sched=self._day())
+        assert "2026-11-24" not in snap["schedule_week"]
+        lessons = snap["schedule_week"]["2026-12-03"]
+        assert [lesson["number"] for lesson in lessons] == [1, 2, 3]
+        assert lessons[0]["subject"] == "Русский язык"
+        assert lessons[0]["theme"] == "Дарим добро!"
+        assert lessons[0]["teacher"] == "Алла Ч"
+        assert lessons[0]["hours"] == "13:05 - 13:45"
+        assert lessons[0]["time_start"] == "13:05"
+        assert lessons[0]["time_end"] == "13:45"
+        assert lessons[1]["subject"] == "Математика"
+        assert lessons[1]["theme"] == "Площадь прямоугольника"
+        assert lessons[2]["subject"] == "?"
+        assert lessons[2]["hours"] is None
+        assert lessons[2]["time_start"] is None
+        assert lessons[2]["time_end"] is None
+
+    def test_title_is_theme_not_subject(self, coord, now_local):
+        snap = build(coord, now_local, sched=self._day())
+        lesson = snap["schedule_week"]["2026-12-03"][1]
+        assert lesson["subject"] != lesson["theme"]

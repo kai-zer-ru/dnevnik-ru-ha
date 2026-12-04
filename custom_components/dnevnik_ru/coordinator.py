@@ -120,6 +120,15 @@ class DnevnikClient:
         """Учебные группы (классы) персоны."""
         return await self._get(f"/persons/{person_id}/edu-groups")
 
+    async def schedules(
+        self, person_id: str, group_id: int, date_from: str, date_to: str
+    ) -> Any:
+        """Расписание класса на даты. В путь — id класса, не предметной подгруппы."""
+        return await self._get(
+            f"/persons/{person_id}/groups/{group_id}/schedules",
+            params={"startDate": date_from, "endDate": date_to},
+        )
+
     async def reporting_periods(self, group_id: int) -> Any:
         """Отчётные периоды (четверти) учебной группы."""
         return await self._get(f"/edu-groups/{group_id}/reporting-periods")
@@ -139,6 +148,120 @@ def _as_list(data: Any) -> list[dict[str, Any]]:
     if isinstance(data, list):
         return [x for x in data if isinstance(x, dict)]
     return []
+
+
+def _school_id_of(group: dict[str, Any]) -> str:
+    """Id школы группы. В живом ответе поле называется schoolID."""
+    school = group.get("schoolId")
+    if school is None:
+        school = group.get("schoolID")
+    if school is None and isinstance(group.get("school"), dict):
+        school = group["school"].get("id")
+    return str(school) if school is not None else ""
+
+
+def _pick_class_group(
+    groups: list[dict[str, Any]], school_id: str
+) -> dict[str, Any] | None:
+    """Класс персоны в этой школе: type Group без родителя, самый свежий год.
+
+    В путь расписания подставляется id класса. Предметная подгруппа
+    (type Subgroup, parentIds заполнен) отдаёт не все уроки.
+    """
+    classes: list[tuple[int, dict[str, Any]]] = []
+    for group in groups:
+        if _school_id_of(group) != str(school_id) or group.get("id") is None:
+            continue
+        kind = str(group.get("type") or "").lower()
+        parents = group.get("parentIds")
+        if kind == "subgroup" or (isinstance(parents, list) and parents):
+            continue
+        if kind not in ("group", "class"):
+            continue
+        try:
+            year = int(group.get("studyyear") or 0)
+        except (TypeError, ValueError):
+            year = 0
+        classes.append((year, group))
+    if not classes:
+        return None
+    classes.sort(key=lambda item: item[0], reverse=True)
+    return classes[0][1]
+
+
+def _lesson_hours(hours: Any) -> tuple[str | None, str | None, str | None]:
+    """Строка времени урока и границы, если формат «ЧЧ:ММ - ЧЧ:ММ»."""
+    if not isinstance(hours, str):
+        return None, None, None
+    raw = hours.strip()
+    if not raw:
+        return None, None, None
+    if " - " not in raw:
+        return raw, None, None
+    start, end = (part.strip() for part in raw.split(" - ", 1))
+    if not start or not end:
+        return raw, None, None
+    return raw, start, end
+
+
+def _subjects_by_id(items: Any) -> dict[Any, str]:
+    names: dict[Any, str] = {}
+    for subject in _as_list(items):
+        if subject.get("id") is not None:
+            names[subject["id"]] = subject.get("name") or "?"
+    return names
+
+
+def _teachers_by_id(items: Any) -> dict[Any, str]:
+    """Имена учителей. В расписании id лежит в person, в ДЗ — прямо в элементе."""
+    names: dict[Any, str] = {}
+    for teacher in _as_list(items):
+        person = teacher.get("person") if isinstance(teacher.get("person"), dict) else None
+        if person is not None and person.get("id") is not None:
+            names[person["id"]] = person.get("shortName") or person.get("name") or "?"
+            continue
+        if teacher.get("id") is not None:
+            names[teacher["id"]] = teacher.get("shortName") or teacher.get("name") or "?"
+    return names
+
+
+def _schedule_week(sched_raw: Any, today_str: str) -> dict[str, list[dict[str, Any]]]:
+    """Уроки по дням из ответа /schedules, начиная с сегодня.
+
+    title урока — тема, не предмет. Имя предмета берётся из subjects того же дня.
+    """
+    data = sched_raw if isinstance(sched_raw, dict) else {}
+    by_day: dict[str, list[dict[str, Any]]] = {}
+    for day in _as_list(data.get("days")):
+        day_date = str(day.get("date") or "")[:10]
+        if not day_date or day_date < today_str:
+            continue
+        subjects = _subjects_by_id(day.get("subjects"))
+        teachers = _teachers_by_id(day.get("teachers"))
+        views: list[dict[str, Any]] = []
+        for lesson in _as_list(day.get("lessons")):
+            teacher_names = [
+                teachers.get(teacher_id)
+                for teacher_id in (lesson.get("teachers") or [])
+            ]
+            hours, time_start, time_end = _lesson_hours(lesson.get("hours"))
+            views.append(
+                {
+                    "number": lesson.get("number"),
+                    "subject": subjects.get(lesson.get("subjectId"), "?"),
+                    "theme": lesson.get("title"),
+                    "teacher": ", ".join(
+                        name for name in teacher_names if name and name != "?"
+                    )
+                    or None,
+                    "hours": hours,
+                    "time_start": time_start,
+                    "time_end": time_end,
+                }
+            )
+        if views:
+            by_day[day_date] = sorted(views, key=lambda item: item.get("number") or 0)
+    return dict(sorted(by_day.items()))
 
 def _parse_utc(value: str | None, tz: ZoneInfo) -> datetime | None:
     """Парсит время API (без зоны — это UTC) и переводит в локальную зону."""
@@ -428,10 +551,12 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             return self.data
 
-        # Один цикл — 4 запроса по очереди. Сбой отдельного запроса не роняет
+        # Один цикл — запросы по очереди. Сбой отдельного запроса не роняет
         # цикл: разделы снимка по упавшему запросу берутся из прошлого удачного.
         # Окно оценок: от понедельника прошлой недели до завтра (один запрос покрывает обе недели).
         # Окно ДЗ: от понедельника прошлой недели до +7 дней — чтобы джойн покрыл и вчерашние уроки.
+        # Окно расписания: с сегодня до +7 дней. Уроки без домашнего задания
+        # в ответе ДЗ не приходят, поэтому расписание — отдельная ручка.
         # Запросы идут по очереди: API Дневник.ру сбрасывает параллельные
         # соединения (Connection reset by peer при одновременном залпе).
         try:
@@ -466,12 +591,51 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         prev = self.data if isinstance(self.data, dict) else {}
 
-        # Упали все четыре: отдаём прошлый снимок, если он есть, — сущности живут.
+        # Класс ребёнка — один раз, дальше из кэша. Расписание ходит в id класса.
+        if self._edu_group_id is None:
+            try:
+                groups = _as_list(await self.client.person_edu_groups(self.person_id))
+            except DnevnikApiError:
+                groups = []
+            chosen = _pick_class_group(groups, self.school_id)
+            if chosen is not None:
+                self._edu_group_id = chosen["id"]
+                self._edu_group_name = (
+                    chosen.get("name") or chosen.get("fullName") or ""
+                )
+                _LOGGER.debug(
+                    "Класс: id=%s, name=%r (всего групп у персоны: %d)",
+                    self._edu_group_id, self._edu_group_name, len(groups),
+                )
+            else:
+                _LOGGER.warning(
+                    "Класс в школе %s не найден среди %d групп — расписание пропущено",
+                    self.school_id, len(groups),
+                )
+
+        if self._edu_group_id is not None:
+            group_id = self._edu_group_id
+            try:
+                sched_raw = await self._fetch(
+                    "Расписание",
+                    lambda: self.client.schedules(
+                        self.person_id,
+                        group_id,
+                        today.isoformat(),
+                        (today + timedelta(days=7)).isoformat(),
+                    ),
+                )
+            except DnevnikAuthError as err:
+                raise ConfigEntryAuthFailed(str(err)) from err
+        else:
+            sched_raw = DnevnikApiError("Класс не найден")
+
+        # Упали все запросы цикла: отдаём прошлый снимок, если он есть.
         # UpdateFailed остаётся только для первого запуска без данных.
-        if all(
-            isinstance(r, DnevnikApiError)
-            for r in (marks_range_raw, marks_today_raw, marks_yesterday_raw, hw_raw)
-        ):
+        cycle_results = (
+            marks_range_raw, marks_today_raw, marks_yesterday_raw, hw_raw, sched_raw,
+        )
+        if all(isinstance(result, DnevnikApiError) for result in cycle_results):
             if prev:
                 _LOGGER.warning(
                     "Все запросы к API не удались, показываю данные от %s",
@@ -480,12 +644,7 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 degraded = dict(prev)
                 degraded["degraded"] = True
                 return degraded
-            raise UpdateFailed(
-                    "; ".join(
-                        str(r)
-                        for r in (marks_range_raw, marks_today_raw, marks_yesterday_raw, hw_raw)
-                    )
-                )
+            raise UpdateFailed("; ".join(str(result) for result in cycle_results))
 
         # Частичные сбои: помечаем разделы, которые возьмём из прошлого снимка
         stale: list[str] = []
@@ -502,57 +661,27 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stale.append("marks_yesterday")
             marks_yesterday_raw = None
         if isinstance(hw_raw, DnevnikApiError):
-            _LOGGER.warning("ДЗ/уроки: %s — беру из прошлого снимка", hw_raw)
-            stale += ["lessons_by_day", "homework_week", "homework_next", "schedule_week"]
+            _LOGGER.warning("ДЗ: %s — беру из прошлого снимка", hw_raw)
+            stale += ["lessons_by_day", "homework_week", "homework_next"]
             hw_raw = None
+        if isinstance(sched_raw, DnevnikApiError):
+            _LOGGER.warning("Расписание: %s — беру из прошлого снимка", sched_raw)
+            stale.append("schedule_week")
+            sched_raw = None
 
         hw_dict = hw_raw if isinstance(hw_raw, dict) else {}
+        sched_dict = sched_raw if isinstance(sched_raw, dict) else {}
         _LOGGER.debug(
-            "Ответы API: marks_range=%d, today=%d, yesterday=%d; ДЗ: works=%d, lessons=%d, subjects=%d",
+            "Ответы API: marks_range=%d, today=%d, yesterday=%d; "
+            "ДЗ: works=%d, lessons=%d, subjects=%d; расписание: дней=%d",
             len(_as_list(marks_range_raw)),
             len(_as_list(marks_today_raw)),
             len(_as_list(marks_yesterday_raw)),
             len(_as_list(hw_dict.get("works"))),
             len(_as_list(hw_dict.get("lessons"))),
             len(_as_list(hw_dict.get("subjects"))),
+            len(_as_list(sched_dict.get("days"))),
         )
-
-        # Класс ребёнка — один раз, дальше из кэша
-        if self._edu_group_id is None:
-            try:
-                groups = _as_list(await self.client.person_edu_groups(self.person_id))
-            except DnevnikApiError:
-                groups = []
-
-            def _school_id_of(g: dict[str, Any]) -> str:
-                s = g.get("schoolId")
-                if s is None:
-                    s = g.get("schoolID")  # реальное имя поля в API
-                if s is None and isinstance(g.get("school"), dict):
-                    s = g["school"].get("id")
-                return str(s) if s is not None else ""
-
-            def _rank(g: dict[str, Any]) -> int:
-                t = str(g.get("type") or "").lower()
-                if t == "class":
-                    return 0
-                if t == "group":
-                    return 1
-                return 2  # Subgroup и прочее — в конец
-
-            same_school = [g for g in groups if _school_id_of(g) == str(self.school_id)]
-            candidates = sorted(same_school, key=_rank)
-            chosen = candidates[0] if candidates else (groups[0] if groups else None)
-
-            if chosen and chosen.get("id") is not None:
-                self._edu_group_id = chosen["id"]
-                self._edu_group_name = (
-                    chosen.get("name") or chosen.get("fullName") or ""
-                )
-                _LOGGER.debug(
-                    "Учебная группа: id=%s, name=%r (всего групп у персоны: %d)",
-                    self._edu_group_id, self._edu_group_name, len(groups),
-                )
 
         # Четверти — раз в срок жизни интеграции; итоговые оценки — каждый цикл.
         # Сбой итоговых не роняет весь цикл: деградация, а не падение.
@@ -582,6 +711,7 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             finals_raw,
             self._edu_group_name,
             self._tz,
+            sched_raw,
         )
 
         if stale:
@@ -659,6 +789,7 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finals_raw: Any,
         edu_group_name: str,
         tz: ZoneInfo,
+        sched_raw: Any = None,
     ) -> dict[str, Any]:
         today = now_local.date()
         today_str = today.isoformat()
@@ -799,7 +930,5 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "edu_group": edu_group_name,
             "last_sync": now_local.isoformat(),
             "homework_next": hw_by_day.get(next_school_day_str, []),
-            "schedule_week": {
-                d: v for d, v in sorted(lessons_by_day.items()) if d >= today_str
-            },
+            "schedule_week": _schedule_week(sched_raw, today_str),
         }

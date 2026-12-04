@@ -112,6 +112,11 @@ class FakeClient:
     async def marks_range(self, *a, **kw): return self._answer("marks_range")
     async def marks_by_lesson_date(self, *a, **kw): return self._answer("marks_by_lesson_date")
     async def homeworks(self, *a, **kw): return self._answer("homeworks")
+
+    async def schedules(self, person_id, group_id, date_from, date_to):
+        self.schedule_call = (person_id, group_id, date_from, date_to)
+        return self._answer("schedules")
+
     async def person_edu_groups(self, *a, **kw): return self._answer("person_edu_groups")
     async def reporting_periods(self, *a, **kw): return self._answer("reporting_periods")
     async def all_final_marks(self, *a, **kw): return self._answer("all_final_marks")

@@ -180,7 +180,7 @@ class HomeworkWeekSensor(DnevnikSensor):
 
 
 class ScheduleWeekSensor(DnevnikSensor):
-    """Уроки по дням на неделю вперёд (из уроков ДЗ-запроса)."""
+    """Уроки по дням на неделю вперёд из расписания класса, со временем."""
 
     def __init__(self, coordinator) -> None:
         super().__init__(coordinator, "schedule_week", "Расписание на неделю", "mdi:calendar-clock")

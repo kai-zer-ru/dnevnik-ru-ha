@@ -255,68 +255,92 @@ card_mod:
 
 ## Расписание
 
-<img src=".images/schedule.png" alt="Карточка расписания на сегодня и завтра" width="420">
+<img src=".images/schedule.png" alt="Карточка расписания на сегодня и следующий учебный день" width="420">
 
 Сенсор «Расписание на неделю». В `by_day` дата урока (`ГГГГ-ММ-ДД`) и список:
-номер и предмет. Сначала уроки на сегодня. Если на календарное завтра уроки есть —
-блок «Завтра». Если завтра пусто, например в пятницу, берётся `next_school_day`
-и подписывается днём недели.
+номер, время (`hours`, например «14:00 - 14:40») и предмет. Сначала уроки на сегодня.
+Второй блок — следующий учебный день из `next_school_day` (в пятницу и на выходных
+это понедельник). Заголовок — день недели: «Понедельник», «Вторник» и так далее.
+Сенсор карточка находит сама по имени «Расписание на неделю».
 
 ```yaml
 type: markdown
 title: 📅 Расписание
 content: >
-  {% set by_day = state_attr('sensor.dnevnik_ru_ivan_p_raspisanie_na_nedeliu',
-  'by_day') or {} %}
+  {% set found = states.sensor
+  | selectattr('attributes.friendly_name', 'defined')
+  | selectattr('attributes.friendly_name', 'search', 'Расписание на неделю')
+  | map(attribute='entity_id') | list %}
 
-  {% set next_day =
-  state_attr('sensor.dnevnik_ru_ivan_p_raspisanie_na_nedeliu',
-  'next_school_day') %}
+  {% if found | length == 0 %}
+
+  Сенсор «Расписание на неделю» не найден.
+
+  {% else %}
+
+  {% set sensor = found | first %}
+
+  {% set next_day = state_attr(sensor, 'next_school_day') %}
 
   {% set today = now().strftime('%Y-%m-%d') %}
-
-  {% set tmrw = (now() + timedelta(days=1)).strftime('%Y-%m-%d') %}
 
   {% set wds =
   ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье']
   %}
 
+  {% set seen = namespace(today=0, next=0) %}
+
 
   **Сегодня**
 
 
-  {% for l in by_day.get(today, []) | sort(attribute='number') %}
+  {% for day, lessons in state_attr(sensor, 'by_day').items() %}
 
-  - **{{ l.number }}.** {{ l.subject }}
+  {% if (day | string)[:10] == today %}
 
-  {% endfor %}
+  {% for l in lessons | sort(attribute='number') %}
 
-
-  {% if by_day.get(tmrw) %}
-
-  **Завтра**
-
-
-  {% for l in by_day.get(tmrw) | sort(attribute='number') %}
-
-  - **{{ l.number }}.** {{ l.subject }}
+  - **{{ l.number }}.** {{ l.hours ~ ' ' if l.hours else '' }}{{ l.subject }}
 
   {% endfor %}
 
-  {% elif next_day and next_day > today %}
+  {% set seen.today = 1 %}
+
+  {% endif %}
+
+  {% endfor %}
+
+  {% if seen.today == 0 %}
+
+  _Уроков нет_
+
+  {% endif %}
+
+
+  {% for day, lessons in state_attr(sensor, 'by_day').items() %}
+
+  {% if next_day and (day | string)[:10] == (next_day | string)[:10] %}
 
   **{{ wds[as_datetime(next_day).weekday()] }}**
 
 
-  {% for l in by_day.get(next_day, []) | sort(attribute='number') %}
+  {% for l in lessons | sort(attribute='number') %}
 
-  - **{{ l.number }}.** {{ l.subject }}
+  - **{{ l.number }}.** {{ l.hours ~ ' ' if l.hours else '' }}{{ l.subject }}
 
   {% endfor %}
 
-  {% else %}
+  {% set seen.next = 1 %}
 
-  _Уроков нет или расписание ещё не загрузилось_
+  {% endif %}
+
+  {% endfor %}
+
+  {% if seen.next == 0 %}
+
+  _Дальше учебных дней в расписании нет_
+
+  {% endif %}
 
   {% endif %}
 card_mod:

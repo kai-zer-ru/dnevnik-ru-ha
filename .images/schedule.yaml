@@ -1,57 +1,80 @@
 type: markdown
 title: 📅 Расписание
 content: >
-  {% set by_day = state_attr('sensor.dnevnik_ru_ivan_p_raspisanie_na_nedeliu',
-  'by_day') or {} %}
+  {% set found = states.sensor
+  | selectattr('attributes.friendly_name', 'defined')
+  | selectattr('attributes.friendly_name', 'search', 'Расписание на неделю')
+  | map(attribute='entity_id') | list %}
 
-  {% set next_day =
-  state_attr('sensor.dnevnik_ru_ivan_p_raspisanie_na_nedeliu',
-  'next_school_day') %}
+  {% if found | length == 0 %}
+
+  Сенсор «Расписание на неделю» не найден.
+
+  {% else %}
+
+  {% set sensor = found | first %}
+
+  {% set next_day = state_attr(sensor, 'next_school_day') %}
 
   {% set today = now().strftime('%Y-%m-%d') %}
-
-  {% set tmrw = (now() + timedelta(days=1)).strftime('%Y-%m-%d') %}
 
   {% set wds =
   ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье']
   %}
 
+  {% set seen = namespace(today=0, next=0) %}
+
 
   **Сегодня**
 
 
-  {% for l in by_day.get(today, []) | sort(attribute='number') %}
+  {% for day, lessons in state_attr(sensor, 'by_day').items() %}
 
-  - **{{ l.number }}.** {{ l.subject }}
+  {% if (day | string)[:10] == today %}
 
-  {% endfor %}
+  {% for l in lessons | sort(attribute='number') %}
 
-
-  {% if by_day.get(tmrw) %}
-
-  **Завтра**
-
-
-  {% for l in by_day.get(tmrw) | sort(attribute='number') %}
-
-  - **{{ l.number }}.** {{ l.subject }}
+  - **{{ l.number }}.** {{ l.hours ~ ' ' if l.hours else '' }}{{ l.subject }}
 
   {% endfor %}
 
-  {% elif next_day and next_day > today %}
+  {% set seen.today = 1 %}
+
+  {% endif %}
+
+  {% endfor %}
+
+  {% if seen.today == 0 %}
+
+  _Уроков нет_
+
+  {% endif %}
+
+
+  {% for day, lessons in state_attr(sensor, 'by_day').items() %}
+
+  {% if next_day and (day | string)[:10] == (next_day | string)[:10] %}
 
   **{{ wds[as_datetime(next_day).weekday()] }}**
 
 
-  {% for l in by_day.get(next_day, []) | sort(attribute='number') %}
+  {% for l in lessons | sort(attribute='number') %}
 
-  - **{{ l.number }}.** {{ l.subject }}
+  - **{{ l.number }}.** {{ l.hours ~ ' ' if l.hours else '' }}{{ l.subject }}
 
   {% endfor %}
 
-  {% else %}
+  {% set seen.next = 1 %}
 
-  _Уроков нет или расписание ещё не загрузилось_
+  {% endif %}
+
+  {% endfor %}
+
+  {% if seen.next == 0 %}
+
+  _Дальше учебных дней в расписании нет_
+
+  {% endif %}
 
   {% endif %}
 card_mod:

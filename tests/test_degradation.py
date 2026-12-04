@@ -27,7 +27,9 @@ GOOD_ANSWERS = {
     "marks_range": [range_mark("m1", "2026-12-02T04:00:00")],
     "marks_by_lesson_date": [range_mark("t1", "2026-12-02T06:57:48")],
     "homeworks": {"works": [], "lessons": [], "subjects": [], "teachers": []},
-    "person_edu_groups": [{"type": "class", "id": 2524, "name": "3А", "schoolId": "53376"}],
+    "schedules": {"days": []},
+    "person_edu_groups": [{"type": "Group", "id": 2524, "name": "3А", "schoolID": "53376",
+                           "parentIds": None, "studyyear": 2026}],
     "reporting_periods": [{"name": "2 четверть", "number": 1, "periodType": "quarter",
                            "start": "2026-11-10", "finish": "2026-12-28"}],
     "all_final_marks": {"marks": [], "works": [], "subjects": [], "workTypes": []},
@@ -82,7 +84,7 @@ class TestDegradation:
         data = await coord._async_update_data()
         assert data["degraded"] is True
         assert data["stale_sections"] == [
-            "lessons_by_day", "homework_week", "homework_next", "schedule_week",
+            "lessons_by_day", "homework_week", "homework_next",
         ]
         # ДЗ взято из прошлого снимка
         assert data["homework_week"] == prev["homework_week"]
@@ -122,12 +124,70 @@ class TestDegradation:
                     raise DnevnikApiError("500 сбой")
                 return GOOD_ANSWERS["homeworks"]
 
-        coord = make_coordinator(FakeHass(), FlakyClient())
+        coord = make_coordinator(FakeHass(), FlakyClient(dict(GOOD_ANSWERS)))
         freeze_now(monkeypatch, now_local)
         data = await coord._async_update_data()
         assert calls["n"] == 2
         assert data["degraded"] is False
         assert data["schedule_week"] == {}
+
+
+class TestScheduleFetch:
+    async def test_uses_class_not_subgroup_and_keeps_hours(self, monkeypatch, now_local):
+        no_sleep(monkeypatch)
+        answers = dict(GOOD_ANSWERS)
+        answers["person_edu_groups"] = [
+            {"type": "Subgroup", "id": 99, "name": "анг ГМВ", "schoolID": "53376",
+             "parentIds": [2524931615910596416], "studyyear": 2026},
+            {"type": "Group", "id": 1, "name": "2А", "schoolID": "53376",
+             "parentIds": None, "studyyear": 2025},
+            {"type": "Group", "id": 2524931615910596416, "name": "3А", "schoolID": "53376",
+             "parentIds": None, "studyyear": 2026},
+        ]
+        answers["schedules"] = {
+            "days": [{
+                "date": "2026-12-02T00:00:00",
+                "subjects": [{"id": 7, "name": "Математика"}],
+                "teachers": [{"person": {"id": 3, "shortName": "Алла Ч"}, "role": ""}],
+                "lessons": [
+                    {"number": 2, "title": "Площадь", "subjectId": 7,
+                     "teachers": [3], "hours": "14:00 - 14:40"},
+                    {"number": 1, "title": "Устный счёт", "subjectId": 7,
+                     "teachers": [3], "hours": "13:05 - 13:45"},
+                ],
+            }]
+        }
+        client = FakeClient(answers)
+        coord = make_coordinator(FakeHass(), client)
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        assert client.schedule_call[1] == 2524931615910596416
+        assert client.schedule_call[2] == "2026-12-02"
+        lessons = data["schedule_week"]["2026-12-02"]
+        assert [lesson["number"] for lesson in lessons] == [1, 2]
+        assert lessons[0]["hours"] == "13:05 - 13:45"
+        assert lessons[0]["time_start"] == "13:05"
+        assert lessons[0]["subject"] == "Математика"
+        assert lessons[0]["theme"] == "Устный счёт"
+        assert "schedules" in client.calls
+        assert client.calls.index("homeworks") < client.calls.index("schedules")
+
+    async def test_schedule_failure_does_not_stale_homework(self, monkeypatch, now_local):
+        no_sleep(monkeypatch)
+        answers = dict(GOOD_ANSWERS)
+        answers["schedules"] = DnevnikApiError("500")
+        coord = make_coordinator(FakeHass(), FakeClient(answers))
+        prev = {
+            "last_sync": "2026-12-02T09:00:00+08:00",
+            "schedule_week": {"2026-12-02": [{"number": 1, "subject": "Математика"}]},
+            "homework_week": {},
+        }
+        coord.data = prev
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        assert data["stale_sections"] == ["schedule_week"]
+        assert data["schedule_week"] == prev["schedule_week"]
+        assert data["homework_week"] == {}
 
 
 class TestCacheOnRestart:
