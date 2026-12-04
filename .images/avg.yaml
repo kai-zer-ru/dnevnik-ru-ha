@@ -1,0 +1,37 @@
+type: markdown
+title: Средний балл
+content: >
+  {% set e = 'sensor.dnevnik_ru_ivan_p_srednii_ball_chetverti' %}
+
+  {% set quarter = state_attr(e, 'by_subject') or {} %}
+
+  {% set period = state_attr(e, 'period') %}
+
+  {% macro m(v) %}{% set n = (v | string | replace(',', '.') | float(0)) | int
+  %}{% if n == 5 %}🟢{% elif n == 4 %}🔵{% elif n == 3 %}🟠{% elif n > 0 %}🔴{%
+  else %}⚪️{% endif %}{% endmacro %}
+
+
+  {% if period %}**{{ period }}**{% endif %}
+
+
+  {% if quarter %}
+
+  {% for subject, value in quarter.items() %}
+
+  {{ m(value) }} {{ subject }} — **{{ value }}**
+
+  {% endfor %}
+
+  {% else %}
+
+  Дневник пока не отдал средний балл.
+
+  {% endif %}
+card_mod:
+  style: |
+    ha-card {
+      border-radius: 16px;
+      padding: 8px 16px;
+      background: linear-gradient(160deg, rgba(32,40,48,0.95), rgba(28,34,46,0.95));
+    }

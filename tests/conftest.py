@@ -125,6 +125,20 @@ class FakeClient:
 
     async def person_edu_groups(self, *a, **kw): return self._answer("person_edu_groups")
     async def reporting_periods(self, *a, **kw): return self._answer("reporting_periods")
+    async def group_subjects(self, *a, **kw): return self._answer("group_subjects")
+
+    async def subject_avg_mark(self, person_id, period_id, subject_id):
+        self.calls.append("subject_avg_mark")
+        val = self.answers.get("subject_avg_mark", {})
+        if isinstance(val, Exception):
+            raise val
+        if isinstance(val, dict):
+            got = val.get(subject_id, val.get(str(subject_id), ""))
+            if isinstance(got, Exception):
+                raise got
+            return got
+        return val
+
     async def all_final_marks(self, *a, **kw): return self._answer("all_final_marks")
     async def users_me(self): return self._answer("users_me")
     async def schools(self): return self._answer("schools")

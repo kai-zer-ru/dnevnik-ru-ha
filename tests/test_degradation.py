@@ -491,3 +491,128 @@ class TestNewHomeworkDetection:
         assert data["new_homework"] == []
         assert hass.bus.events == []
         assert coord._seen_store.data["homework_ready"] is True
+
+
+PERIOD = {
+    "id": 88001,
+    "id_str": "88001",
+    "name": "2 четверть",
+    "number": 1,
+    "start": "2026-11-10T00:00:00",
+    "finish": "2026-12-28T00:00:00",
+}
+CLASS_SUBJECTS = [
+    {"id": 7, "id_str": "7", "name": "Математика"},
+    {"id": 8, "id_str": "8", "name": "Русский язык"},
+]
+SUBJECT_AVGS = {"7": "4,67", "8": "5"}
+
+
+def avg_answers(avg=None) -> dict:
+    answers = dict(GOOD_ANSWERS)
+    answers["reporting_periods"] = [PERIOD]
+    answers["group_subjects"] = CLASS_SUBJECTS
+    answers["subject_avg_mark"] = SUBJECT_AVGS if avg is None else avg
+    return answers
+
+
+def avg_calls(client, name: str) -> int:
+    return client.calls.count(name)
+
+
+class TestPeriodAverage:
+    async def test_fetches_each_subject_then_waits(self, monkeypatch, now_local):
+        client = FakeClient(avg_answers())
+        coord = make_coordinator(FakeHass(), client)
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        assert data["period_avg"]["by_subject"] == {
+            "Математика": "4,67",
+            "Русский язык": "5",
+        }
+        assert data["period_avg"]["period"] == "2 четверть"
+        assert avg_calls(client, "group_subjects") == 1
+        assert avg_calls(client, "subject_avg_mark") == 2
+        assert client.calls.index("all_final_marks") < client.calls.index("group_subjects")
+        assert client.calls.index("group_subjects") < client.calls.index("subject_avg_mark")
+        assert "period_avg_marks" not in client.calls
+
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        await coord._async_update_data()
+        assert avg_calls(client, "subject_avg_mark") == 2
+
+        freeze_now(monkeypatch, now_local + timedelta(hours=6))
+        await coord._async_update_data()
+        assert avg_calls(client, "subject_avg_mark") == 4
+
+    async def test_manual_refresh_and_new_period_fetch_immediately(self, monkeypatch, now_local):
+        client = FakeClient(avg_answers())
+        coord = make_coordinator(FakeHass(), client)
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+
+        coord._bypass_quiet_hours = True
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        await coord._async_update_data()
+        assert avg_calls(client, "subject_avg_mark") == 4
+
+        later = dict(PERIOD)
+        later["id"] = 88002
+        later["id_str"] = "88002"
+        later["name"] = "3 четверть"
+        client.answers["reporting_periods"] = [later]
+        coord._periods = None
+        coord._bypass_quiet_hours = False
+        freeze_now(monkeypatch, now_local + timedelta(minutes=30))
+        data = await coord._async_update_data()
+        assert avg_calls(client, "subject_avg_mark") == 6
+        assert data["period_avg"]["period"] == "3 четверть"
+
+    async def test_one_subject_failure_keeps_the_rest(self, monkeypatch, now_local):
+        no_sleep(monkeypatch)
+        client = FakeClient(avg_answers({
+            "7": "4,67",
+            "8": DnevnikApiError("404"),
+        }))
+        coord = make_coordinator(FakeHass(), client)
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        assert data["period_avg"]["by_subject"] == {"Математика": "4,67"}
+        assert data["degraded"] is False
+
+    async def test_all_subjects_fail_keeps_previous(self, monkeypatch, now_local):
+        no_sleep(monkeypatch)
+        client = FakeClient(avg_answers())
+        coord = make_coordinator(FakeHass(), client)
+        freeze_now(monkeypatch, now_local)
+        await coord._async_update_data()
+
+        client.answers["subject_avg_mark"] = DnevnikApiError("500")
+        coord._period_avg_at = None
+        freeze_now(monkeypatch, now_local + timedelta(minutes=15))
+        data = await coord._async_update_data()
+        assert data["period_avg"]["by_subject"]["Математика"] == "4,67"
+        assert data["degraded"] is False
+
+    async def test_blank_subject_is_omitted(self, monkeypatch, now_local):
+        client = FakeClient(avg_answers({"7": "4,67", "8": ""}))
+        coord = make_coordinator(FakeHass(), client)
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        assert data["period_avg"]["by_subject"] == {"Математика": "4,67"}
+
+    async def test_auth_failure_stops_the_cycle(self, monkeypatch, now_local):
+        client = FakeClient(avg_answers(DnevnikAuthError("401")))
+        coord = make_coordinator(FakeHass(), client)
+        freeze_now(monkeypatch, now_local)
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coord._async_update_data()
+
+    async def test_period_without_id_skips_request(self, monkeypatch, now_local):
+        coord = make_coordinator(FakeHass(), full_client())
+        freeze_now(monkeypatch, now_local)
+        data = await coord._async_update_data()
+        calls = client_calls(coord)
+        assert "group_subjects" not in calls
+        assert "subject_avg_mark" not in calls
+        assert data["period_avg"]["by_subject"] == {}

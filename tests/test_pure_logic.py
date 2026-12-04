@@ -9,9 +9,11 @@ import pytest
 from custom_components.dnevnik_ru.coordinator import (
     _as_list,
     _avg,
+    _decode_json_or_text,
     _mark_value_int,
     _mark_view,
     _parse_utc,
+    _plain_avg_text,
     _week_stats,
 )
 
@@ -172,3 +174,16 @@ class TestWeekStats:
             "marks": [],
             "note": "по дате выставления",
         }
+
+
+class TestPlainAvg:
+    def test_comma_text_survives_json_decoder(self):
+        assert _decode_json_or_text("4,67".encode()) == "4,67"
+        assert _plain_avg_text("4,67") == "4,67"
+        assert _plain_avg_text(" 5 ") == "5"
+        assert _plain_avg_text(4.5) == "4.5"
+
+    def test_rejects_blank_and_words(self):
+        assert _plain_avg_text("") is None
+        assert _plain_avg_text("нет") is None
+        assert _plain_avg_text(None) is None

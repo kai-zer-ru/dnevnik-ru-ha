@@ -38,6 +38,9 @@ DEFAULT_UPDATE_INTERVAL_MIN: Final = 15
 QUIET_HOURS_START: Final = 0
 QUIET_HOURS_END: Final = 6
 
+# Средний балл четверти меняется редко: не запрашивать его каждые 15 минут.
+PERIOD_AVG_REFRESH_HOURS: Final = 6
+
 # Обязательная роль токена
 STUDENT_ROLE: Final = "EduStudent"
 

@@ -1,6 +1,6 @@
 # Карточки Lovelace
 
-Пять markdown-карточек: оценки за сегодня и вчера, неделя, домашка, расписание, итоги четвертей.
+Шесть markdown-карточек: оценки за сегодня и вчера, неделя, средний балл четверти, домашка, расписание, итоги четвертей.
 Скриншоты сняты с живого дневника. YAML рядом — тот, которым эти карточки собраны.
 
 Вернуться к обзору: [README.md](README.md). Уведомления о новых оценках: [AUTOMATIONS.md](AUTOMATIONS.md).
@@ -167,6 +167,54 @@ card_mod:
       border-radius: 16px;
       padding: 8px 16px;
       background: linear-gradient(160deg, rgba(28,34,46,0.95), rgba(34,30,42,0.95));
+    }
+```
+
+
+## Средний балл
+
+<img src=".images/avg.png" alt="Карточка среднего балла за четверть" width="420">
+
+Сенсор «Средний балл четверти». Это числа дневника за текущую четверть, по каждому предмету,
+не пересчёт оценок за неделю. Цвет кружка — по целой части: `4,67` как четвёрка.
+
+```yaml
+type: markdown
+title: Средний балл
+content: >
+  {% set e = 'sensor.dnevnik_ru_ivan_p_srednii_ball_chetverti' %}
+
+  {% set quarter = state_attr(e, 'by_subject') or {} %}
+
+  {% set period = state_attr(e, 'period') %}
+
+  {% macro m(v) %}{% set n = (v | string | replace(',', '.') | float(0)) | int
+  %}{% if n == 5 %}🟢{% elif n == 4 %}🔵{% elif n == 3 %}🟠{% elif n > 0 %}🔴{%
+  else %}⚪️{% endif %}{% endmacro %}
+
+
+  {% if period %}**{{ period }}**{% endif %}
+
+
+  {% if quarter %}
+
+  {% for subject, value in quarter.items() %}
+
+  {{ m(value) }} {{ subject }} — **{{ value }}**
+
+  {% endfor %}
+
+  {% else %}
+
+  Дневник пока не отдал средний балл.
+
+  {% endif %}
+card_mod:
+  style: |
+    ha-card {
+      border-radius: 16px;
+      padding: 8px 16px;
+      background: linear-gradient(160deg, rgba(32,40,48,0.95), rgba(28,34,46,0.95));
     }
 ```
 

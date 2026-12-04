@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -21,6 +23,7 @@ from .const import (
     EMPTY_HW_TEXTS,
     MANUFACTURER,
     MOOD_MAP,
+    PERIOD_AVG_REFRESH_HOURS,
     QUIET_HOURS_END,
     QUIET_HOURS_START,
     REQUEST_TIMEOUT,
@@ -28,6 +31,8 @@ from .const import (
 from .store import DnevnikSnapshotStore, DnevnikSeenStore
 
 _LOGGER = logging.getLogger(__name__)
+# Живой ответ avg-mark — текст «4,67», не JSON: запятая обрывает разбор числа.
+_PLAIN_AVG = re.compile(r"^[0-9]+(?:[.,][0-9]+)?$")
 
 
 class DnevnikApiError(Exception):
@@ -61,7 +66,13 @@ class DnevnikClient:
         query = f"?{urlencode(params)}" if params else ""
         _LOGGER.debug("API → GET %s%s", path, query)
 
-    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+    async def _get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        plain_ok: bool = False,
+    ) -> Any:
         url = f"{API_BASE_URL}{path}"
         self._log_request(path, params)
         try:
@@ -76,7 +87,10 @@ class DnevnikClient:
                 if resp.status == 429:
                     raise DnevnikRateLimitError("Слишком много запросов (429)")
                 resp.raise_for_status()
-                data = await resp.json(content_type=None)
+                if plain_ok:
+                    data = _decode_json_or_text(await resp.read())
+                else:
+                    data = await resp.json(content_type=None)
                 if isinstance(data, list):
                     shape = f"список из {len(data)} эл."
                 elif isinstance(data, dict):
@@ -132,6 +146,17 @@ class DnevnikClient:
     async def reporting_periods(self, group_id: int) -> Any:
         """Отчётные периоды (четверти) учебной группы."""
         return await self._get(f"/edu-groups/{group_id}/reporting-periods")
+
+    async def group_subjects(self, group_id: int) -> Any:
+        """Предметы класса в текущем отчётном периоде. Оценок других учеников тут нет."""
+        return await self._get(f"/edu-groups/{group_id}/subjects")
+
+    async def subject_avg_mark(self, person_id: str, period_id: str, subject_id: str) -> Any:
+        """Средний балл персоны по одному предмету. Ответ — текст вроде «4,67»."""
+        return await self._get(
+            f"/persons/{person_id}/reporting-periods/{period_id}/subjects/{subject_id}/avg-mark",
+            plain_ok=True,
+        )
 
     async def all_final_marks(self, person_id: str, group_id: int) -> Any:
         """Итоговые оценки персоны в учебной группе по всем периодам."""
@@ -394,6 +419,55 @@ def _week_stats(
     }
 
 
+def _current_period(
+    periods: list[dict[str, Any]], today_iso: str,
+) -> dict[str, Any] | None:
+    """Отчётный период, в который попадает сегодня."""
+    for period in periods:
+        start = (period.get("start") or "")[:10]
+        finish = (period.get("finish") or "")[:10]
+        if start and finish and start <= today_iso <= finish:
+            return period
+    return None
+
+
+def _period_id(period: dict[str, Any] | None) -> str | None:
+    """id периода для пути avg-mark. В ответе периодов это id, не number."""
+    if not period or period.get("id") is None:
+        return None
+    return str(period.get("id_str") or period.get("id"))
+
+
+def _empty_period_avg() -> dict[str, Any]:
+    return {"period": None, "by_subject": {}, "fetched_at": None}
+
+
+def _decode_json_or_text(payload: bytes) -> Any:
+    """JSON, а если тело не JSON — текст как есть.
+
+    Средний балл предмета приходит текстом «4,67»: для JSON это число 4 и лишняя запятая.
+    """
+    try:
+        return json.loads(payload)
+    except ValueError:
+        return payload.decode("utf-8", errors="replace").strip()
+
+
+def _plain_avg_text(raw: Any) -> str | None:
+    """Число дневника как текст. Пустой и нечисловой ответ пропускаем."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        text = str(raw)
+    elif isinstance(raw, str):
+        text = raw.strip()
+    else:
+        return None
+    if _PLAIN_AVG.fullmatch(text):
+        return text
+    return None
+
+
 def _build_final_marks(
     finals_raw: Any,
     periods: list[dict[str, Any]],
@@ -448,14 +522,8 @@ def _build_final_marks(
     for name, subj_map in by_period.items():  # «Год» и прочее — в конце
         result[name] = {s: ", ".join(v) for s, v in sorted(subj_map.items())}
 
-    current = next(
-        (
-            p.get("name")
-            for p in periods
-            if (p.get("start") or "")[:10] <= today_iso <= (p.get("finish") or "")[:10]
-        ),
-        None,
-    )
+    current_period = _current_period(periods, today_iso)
+    current = current_period.get("name") if current_period else None
     return {
         "edu_group": edu_group_name,
         "current_period": current,
@@ -464,7 +532,7 @@ def _build_final_marks(
 
 
 class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Один координатор на запись: 4 запроса за цикл, общий «снимок»."""
+    """Один координатор на запись: общий снимок данных."""
 
     def __init__(
         self,
@@ -510,6 +578,10 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._edu_group_id: int | None = None
         self._edu_group_name: str = ""
         self._periods: list[dict[str, Any]] | None = None
+        # Средний балл четверти: отдельный редкий запрос, не каждый цикл
+        self._period_avg: dict[str, Any] | None = None
+        self._period_avg_at: datetime | None = None
+        self._period_avg_period_id: str | None = None
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -740,6 +812,8 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except DnevnikApiError as err:
                 _LOGGER.warning("Не удалось получить итоговые оценки: %s", err)
 
+        await self._refresh_period_avg(now_local, today.isoformat(), prev)
+
         snapshot = self._build_snapshot(
             now_local,
             marks_range_raw,
@@ -766,12 +840,102 @@ class DnevnikCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             snapshot["degraded"] = False
 
+        snapshot["period_avg"] = self._period_avg or _empty_period_avg()
+
         await self._store.async_save(snapshot)
 
         # Объявления — уже после сохранения кэша, чтобы в кэше не остался
         # устаревший список «новых» и «изменённых».
         await self._announce_updates(snapshot, stale)
         return snapshot
+
+    def _keep_period_avg(self, now_local: datetime, period_id: str, prev: dict[str, Any]) -> None:
+        """Сбой не затирает прошлый балл и не повторяется каждые 15 минут."""
+        self._period_avg_at = now_local
+        self._period_avg_period_id = period_id
+        if self._period_avg is None and isinstance(prev.get("period_avg"), dict):
+            self._period_avg = prev["period_avg"]
+
+    async def _refresh_period_avg(
+        self, now_local: datetime, today_iso: str, prev: dict[str, Any],
+    ) -> None:
+        """Средний балл четверти по каждому предмету. Не каждый цикл.
+
+        Общая ручка без предмета отдаёт одно число на все предметы сразу,
+        поэтому по предметам ходим отдельно и строго по очереди.
+        Кнопка «Обновить данные» запрашивает сразу. Сбой не помечает весь цикл устаревшим.
+        """
+        period = _current_period(self._periods or [], today_iso)
+        period_id = _period_id(period)
+        if period_id is None or self._edu_group_id is None:
+            if self._period_avg is None and isinstance(prev.get("period_avg"), dict):
+                self._period_avg = prev["period_avg"]
+            return
+
+        fresh = (
+            self._period_avg_at is not None
+            and self._period_avg_period_id == period_id
+            and now_local - self._period_avg_at < timedelta(hours=PERIOD_AVG_REFRESH_HOURS)
+        )
+        if fresh and not self._bypass_quiet_hours:
+            return
+
+        group_id = self._edu_group_id
+        try:
+            subjects_raw = await self._fetch(
+                "Предметы класса",
+                lambda: self.client.group_subjects(group_id),
+            )
+        except DnevnikAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        if isinstance(subjects_raw, DnevnikApiError):
+            self._keep_period_avg(now_local, period_id, prev)
+            return
+
+        subjects: list[tuple[str, str]] = []
+        for item in _as_list(subjects_raw):
+            if item.get("id") is None:
+                continue
+            subject_id = str(item.get("id_str") or item.get("id"))
+            subjects.append((subject_id, item.get("name") or subject_id))
+
+        by_subject: dict[str, str] = {}
+        errors = 0
+        for subject_id, name in subjects:
+            try:
+                raw = await self._fetch(
+                    "Средний балл по предмету",
+                    lambda subject_id=subject_id: self.client.subject_avg_mark(
+                        self.person_id, period_id, subject_id,
+                    ),
+                )
+            except DnevnikAuthError as err:
+                raise ConfigEntryAuthFailed(str(err)) from err
+            if isinstance(raw, DnevnikApiError):
+                errors += 1
+                continue
+            value = _plain_avg_text(raw)
+            if value:
+                by_subject[name] = value
+
+        if subjects and errors == len(subjects):
+            _LOGGER.warning(
+                "Средний балл четверти: не удалось ни по одному предмету (%d)", len(subjects),
+            )
+            self._keep_period_avg(now_local, period_id, prev)
+            return
+
+        self._period_avg = {
+            "period": period.get("name") if period else None,
+            "by_subject": dict(sorted(by_subject.items())),
+            "fetched_at": now_local.isoformat(),
+        }
+        self._period_avg_at = now_local
+        self._period_avg_period_id = period_id
+        _LOGGER.debug(
+            "Средний балл четверти: период=%s, предметов=%d, ошибок=%d",
+            self._period_avg["period"], len(by_subject), errors,
+        )
 
     async def _announce_updates(
         self, snapshot: dict[str, Any], stale: list[str],

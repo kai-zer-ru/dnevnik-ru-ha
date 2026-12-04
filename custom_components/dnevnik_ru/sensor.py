@@ -30,6 +30,7 @@ async def async_setup_entry(
             HomeworkWeekSensor(coordinator),
             ScheduleWeekSensor(coordinator),
             FinalMarksSensor(coordinator),
+            PeriodAvgSensor(coordinator),
             NewMarksSensor(coordinator),
             LastUpdateSensor(coordinator),
         ],
@@ -221,6 +222,34 @@ class FinalMarksSensor(DnevnikSensor):
             "edu_group": fm.get("edu_group", ""),
             "current_period": fm.get("current_period"),
             "by_period": fm.get("by_period", {}),
+        }
+
+
+# ---------- средний балл четверти ----------
+
+
+class PeriodAvgSensor(DnevnikSensor):
+    """Средний балл текущей четверти из дневника, не пересчёт двух недель."""
+
+    _attr_state_class = None
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(
+            coordinator, "period_avg", "Средний балл четверти", "mdi:chart-box-outline",
+        )
+
+    @property
+    def native_value(self) -> str:
+        avg = self.coordinator.data.get("period_avg") or {}
+        return avg.get("period") or "Нет данных"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        avg = self.coordinator.data.get("period_avg") or {}
+        return {
+            "period": avg.get("period"),
+            "by_subject": avg.get("by_subject") or {},
+            "fetched_at": avg.get("fetched_at"),
         }
 
 

@@ -1,6 +1,8 @@
 """Поведение клиента API: коды ответов, маскировка токена."""
 from __future__ import annotations
 
+import json
+
 from yarl import URL
 
 import aiohttp
@@ -18,9 +20,15 @@ class FakeResponse:
     def __init__(self, status: int, payload) -> None:
         self.status = status
         self._payload = payload
+        self.charset = "utf-8"
 
     async def json(self, content_type=None):
         return self._payload
+
+    async def read(self) -> bytes:
+        if isinstance(self._payload, bytes):
+            return self._payload
+        return json.dumps(self._payload).encode()
 
     def raise_for_status(self) -> None:
         if self.status >= 400:
@@ -88,6 +96,14 @@ class TestStatusCodes:
         with pytest.raises(DnevnikApiError) as exc:
             await client.users_me()
         assert not isinstance(exc.value, DnevnikAuthError)
+
+
+class TestPlainAverage:
+    async def test_comma_number_is_not_json(self):
+        session = FakeSession(payload="4,67".encode())
+        client = DnevnikClient(session, "TOKEN")
+        data = await client.subject_avg_mark("100", "88001", "7")
+        assert data == "4,67"
 
 
 class TestTokenHeader:
