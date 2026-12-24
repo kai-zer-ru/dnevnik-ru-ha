@@ -11,41 +11,10 @@ concurrency:
 
 permissions:
   contents: write
-  checks: write
-  pull-requests: write
 
 jobs:
-  validate:
-    name: Validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Hassfest
-        run: bash scripts/run-hassfest.sh
-      # hacs/action checks the tag on GitHub; under nektos/act the tag usually
-      # is not pushed yet → "Not Found". On real GHA the tag already exists.
-      - name: HACS
-        if: ${{ env.ACT == '' }}
-        uses: hacs/action@main
-        with:
-          category: integration
-      - name: HACS skipped under act
-        if: ${{ env.ACT != '' }}
-        run: |
-          echo "HACS skipped under act (remote tag ${GITHUB_REF_NAME:-?} not required to exist)."
-          echo "Covered by make act-push / ci.yml against the default branch."
-
-  python-checks:
-    uses: ./.github/workflows/python-checks.yml
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write
-
   release:
     name: GitHub Release
-    needs: [validate, python-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

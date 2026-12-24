@@ -2,6 +2,9 @@ name: ci
 
 on:
   push:
+    # Только ветки: тег v* собирает release.yml, проверки уже прошли на коммите.
+    branches:
+      - "**"
   pull_request:
   schedule:
     - cron: "0 0 * * *"

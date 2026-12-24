@@ -53,8 +53,8 @@ act-push:
 
 # Usage: make act-release [N]
 # Событие тега = version из manifest.json (нужна секция # [vX.Y.Z] в CHANGELOG.md).
-# Под act: HACS и публикация Release пропускаются (тега ещё нет на GitHub) —
-# проверяются hassfest, extract notes и сборка zip.
+# Под act публикация Release пропускается (тега ещё нет на GitHub) —
+# проверяются версия, extract notes и сборка zip.
 act-release:
 	@set -euo pipefail; \
 	git rev-parse HEAD >/dev/null 2>&1 || { echo "act-release: нужен хотя бы один git commit"; exit 1; }; \
@@ -62,7 +62,7 @@ act-release:
 	if [ -z "$$token" ] && command -v gh >/dev/null 2>&1; then token="$$(gh auth token 2>/dev/null || true)"; fi; \
 	if [ -z "$$token" ]; then echo "act-release: задайте GITHUB_TOKEN или выполните gh auth login"; exit 1; fi; \
 	mkdir -p "$(ACT_ARTIFACT_PATH)"; \
-	chmod +x scripts/extract-release-notes.sh scripts/resolve-release-tag.sh scripts/run-hassfest.sh; \
+	chmod +x scripts/extract-release-notes.sh scripts/resolve-release-tag.sh; \
 	tag="v$$(python3 -c "import json; print(json.load(open('$(COMPONENT_DIR)/manifest.json'))['version'])")"; \
 	bash scripts/extract-release-notes.sh --stdout "$$tag" >/dev/null; \
 	printf '%s\n' "{\"ref\":\"refs/tags/$$tag\",\"ref_name\":\"$$tag\"}" > .github/act/tag-push.json; \

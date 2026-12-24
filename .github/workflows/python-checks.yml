@@ -1,4 +1,4 @@
-# Общие python-проверки для ci.yml и release.yml.
+# Python-проверки для ci.yml.
 # Матрица HA: от MINIMUM_HA_VERSION (hacs.json / const.py) до текущего
 # стабильного Core на PyPI. На месяц — последний патч + точный минимум.
 
