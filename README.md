@@ -142,7 +142,7 @@
 Токен родителя или учителя для этой интеграции не рассчитан.
 
 1. Войдите на [login.dnevnik.ru/login](https://login.dnevnik.ru/login) под аккаунтом ребёнка.
-2. Откройте [ссылку авторизации](https://login.dnevnik.ru/oauth2?response_type=token&client_id=b8006d75-70a9-4291-885c-13d8511bb2ae&scope=CommonInfo,EducationalInfo) и нажмите «Разрешить».
+2. Откройте [ссылку авторизации](https://login.dnevnik.ru/oauth2?response_type=token&client_id=d0842481-2dbd-4915-9e4d-a0e0236f6a50&scope=CommonInfo,EducationalInfo) и нажмите «Разрешить».
 3. В адресной строке браузера появится `access_token=...` — скопируйте его целиком.
 
 Можно вставить в поле конфигурации всю ссылку целиком — токен извлечётся автоматически.

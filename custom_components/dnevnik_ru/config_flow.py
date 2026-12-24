@@ -293,6 +293,7 @@ class DnevnikConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             data_schema=vol.Schema({vol.Required(CONF_ACCESS_TOKEN): str}),
             errors=errors,
+            description_placeholders=dict(TOKEN_DESCRIPTION_PLACEHOLDERS),
         )
 
     @staticmethod

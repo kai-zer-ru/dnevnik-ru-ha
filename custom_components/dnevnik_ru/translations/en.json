@@ -25,7 +25,7 @@
       },
       "reauth_confirm": {
         "title": "Update token",
-        "description": "The current token is no longer valid. Get a new one from the child's account and paste it here.",
+        "description": "The current token is no longer valid. Get a new one from the child's account and paste it here.\n\n**How to get the token:**\n1. Sign in at [login.dnevnik.ru/login]({login_url}) as the child.\n2. Open the [authorization link]({oauth_url}) and click Allow.\n3. The address bar will contain `access_token=...` — copy the whole value.\n\nYou can paste the entire link; the token will be extracted automatically.",
         "data": {
           "access_token": "New access token"
         }

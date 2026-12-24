@@ -11,7 +11,7 @@ API_BASE_URL: Final = "https://api.dnevnik.ru/v2.0"
 LOGIN_URL: Final = "https://login.dnevnik.ru/login"
 OAUTH_URL: Final = (
     "https://login.dnevnik.ru/oauth2?response_type=token"
-    "&client_id=b8006d75-70a9-4291-885c-13d8511bb2ae"
+    "&client_id=d0842481-2dbd-4915-9e4d-a0e0236f6a50"
     "&scope=CommonInfo,EducationalInfo"
 )
 # hassfest не пропускает сырые URL в переводах — подставляются в описании шага.
